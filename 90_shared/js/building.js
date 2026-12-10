@@ -14,10 +14,11 @@ const camera=new THREE.PerspectiveCamera(22,1,.1,500);
 const target=new THREE.Vector3(...MODEL.target),up=new THREE.Vector3(0,1,0);
 const cutPlane=new THREE.Plane(new THREE.Vector3(0,0,-1),20);
 const lower=new THREE.Plane(up.clone(),-.1),upper=new THREE.Plane(new THREE.Vector3(0,-1,0),2.83);
-const clock=new THREE.Clock(),raycaster=new THREE.Raycaster(),meshStates=new WeakMap();
+const loader=new GLTFLoader(),raycaster=new THREE.Raycaster(),meshStates=new WeakMap();
 let renderer,controls,model,sectionModel,overlay,tween,mode='exterior',mix=0;
 let shapeView=false,autoRotate=!reduced.matches,interacting=false,savedExterior;
 let radius=MODEL.radius,ready=false,baseDistance=80,guideDistance=80;
+let guideLoading=false,requestedGuideFloor,framePending=false,stageVisible=true,lastFrame;
 document.documentElement.style.setProperty('--archive-left',LAYOUT.archiveLeft);
 document.documentElement.style.setProperty('--archive-title-size',LAYOUT.archiveTitleSize);
 guideButton.disabled=true;
@@ -47,6 +48,7 @@ function resize(){
     camera.lookAt(target);controls.target.copy(target);
     if(mode==='exterior')controls.update();
   }
+  requestRender();
 }
 function screen(point){
   camera.updateMatrixWorld();const p=point.clone().project(camera);
@@ -122,11 +124,49 @@ function visualMix(){
 function selectFloor(floor){
   if(floor.modelRange){lower.constant=-floor.modelRange[0];upper.constant=floor.modelRange[1];}
   if(overlay)overlay.visible=mode==='guide'&&!tween&&floor.zone==='building';
+  requestRender();
 }
-function changeMode(next,requestedFloor){
+async function loadGuide(requestedFloor){
+  requestedGuideFloor=requestedFloor??requestedGuideFloor;
+  if(guideLoading)return;
+  guideLoading=true;
+  announce('断面模型を読み込んでいます…');
+  try{
+    const cut=await loader.loadAsync(MODEL.sectionUrl);
+    sectionModel=cut.scene;configureMaterials(sectionModel);scene.add(sectionModel);
+    const highlight=new THREE.MeshBasicMaterial({color:0xc4a676,opacity:.18,transparent:true,depthWrite:false,side:THREE.DoubleSide,clippingPlanes:[lower,upper],polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+    overlay=sectionModel.clone(true);overlay.traverse(mesh=>{if(mesh.isMesh){mesh.material=highlight;mesh.renderOrder=4;}});scene.add(overlay);
+    // Compile the fade and clipping variants before the first transition.
+    for(const root of [model,sectionModel]){
+      eachMaterial(root,mat=>{
+        mat.transparent=true;mat.depthWrite=false;
+        if(root===model)mat.clippingPlanes=[cutPlane];
+        for(const value of Object.values(mat))if(value?.isTexture)renderer.initTexture(value);
+        mat.needsUpdate=true;
+      });
+    }
+    const warmShaders=renderer.compileAsync(scene,camera);
+    visualMix();
+    await warmShaders;
+    announce('');
+    changeMode('guide',requestedGuideFloor,true);
+  }catch(error){
+    console.error(error);
+    sectionModel?.removeFromParent();overlay?.removeFromParent();
+    sectionModel=overlay=undefined;
+    visualMix();
+    announce('断面模型を読み込めませんでした。もう一度お試しください。');
+  }finally{
+    guideLoading=false;
+    requestedGuideFloor=undefined;
+    requestRender();
+  }
+}
+function changeMode(next,requestedFloor,guidePrepared=false){
   if(tween||next===mode)return;
   if(!ready){announce('断面模型を準備しています。少しお待ちください。');return;}
   if(next==='guide'){
+    if(!guidePrepared&&(!sectionModel||guideLoading)){loadGuide(requestedFloor);return;}
     savedExterior=camera.position.clone();autoRotate=false;
     app.selectFloor('1f');
     window.scrollTo({top:0,behavior:'instant'});
@@ -138,13 +178,44 @@ function changeMode(next,requestedFloor){
     fromLength:from.length(),toLength:to.length(),fromMix:mix,toMix:next==='guide'?1:0,requestedFloor};
   mode=next;document.body.dataset.mode=mode;document.getElementById('sky').tabIndex=mode==='guide'?0:-1;controls.enabled=false;overlay.visible=false;
   guideButton.setAttribute('aria-pressed',String(mode==='guide'));
-
+  requestRender();
 }
 guideButton.addEventListener('click',()=>changeMode('guide'));
 document.getElementById('sky').addEventListener('keydown',event=>{if(mode==='guide'&&['Enter',' '].includes(event.key)){event.preventDefault();changeMode('exterior');}});
 document.addEventListener('requestguide',event=>changeMode('guide',event.detail?.floorId));
 document.addEventListener('floorchange',event=>selectFloor(event.detail.floor));
-reduced.addEventListener('change',()=>{if(reduced.matches){autoRotate=false;if(tween)tween.duration=0;}});
+reduced.addEventListener('change',()=>{autoRotate=!reduced.matches&&mode==='exterior';if(reduced.matches&&tween)tween.duration=0;requestRender();});
+
+function requestRender(){
+  if(framePending||!renderer||!model||!stageVisible||document.hidden)return;
+  framePending=true;
+  requestAnimationFrame(animate);
+}
+function animate(now){
+  framePending=false;
+  if(!stageVisible||document.hidden){lastFrame=undefined;return;}
+  const delta=lastFrame===undefined?0:Math.min((now-lastFrame)/1000,.1);
+  lastFrame=now;
+  if(tween){
+    const t=tween.duration?Math.min((now-tween.start)/tween.duration,1):1,ease=t*t*(3-2*t);
+    const q=new THREE.Quaternion().slerp(tween.rotation,ease);
+    const offset=tween.fromDirection.clone().applyQuaternion(q).multiplyScalar(THREE.MathUtils.lerp(tween.fromLength,tween.toLength,ease));
+    camera.position.copy(target).add(offset);camera.lookAt(target);mix=THREE.MathUtils.lerp(tween.fromMix,tween.toMix,ease);
+    projection();visualMix();
+    if(t===1){
+      const requested=tween.requestedFloor,durationMs=now-tween.start;tween=null;controls.enabled=mode==='exterior';controls.target.copy(target);
+      if(mode==='exterior'){controls.update();autoRotate=!reduced.matches;}
+      if(requested)app.selectFloor(requested);else selectFloor(app.floors.find(f=>f.id===app.selectedFloorId));
+      document.dispatchEvent(new CustomEvent('modechange',{detail:{mode,durationMs}}));
+    }
+  }else if(mode==='exterior'){
+    if(autoRotate&&!interacting){const offset=camera.position.clone().sub(target).applyAxisAngle(up,MODEL.rotationRadiansPerSecond*delta);camera.position.copy(target).add(offset);}
+    controls.update();
+  }
+  layout();renderer.render(scene,camera);
+  if(tween||(mode==='exterior'&&autoRotate))requestRender();
+  if(!framePending)lastFrame=undefined;
+}
 
 try{
   renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});renderer.setClearColor(0,0);
@@ -156,6 +227,7 @@ try{
   controls.mouseButtons={LEFT:THREE.MOUSE.ROTATE,MIDDLE:THREE.MOUSE.DOLLY,RIGHT:THREE.MOUSE.ROTATE};
   controls.touches={ONE:THREE.TOUCH.ROTATE,TWO:THREE.TOUCH.DOLLY_ROTATE};
   controls.target.copy(target);controls.addEventListener('start',()=>{interacting=true;});controls.addEventListener('end',()=>{interacting=false;});
+  controls.addEventListener('change',requestRender);
   scene.add(new THREE.HemisphereLight(0xf2f1ed,0x596475,2));
   for(const [position,color,intensity] of [[[-20,30,15],0xffefdb,2.9],[[15,22,-18],0xdce8f5,2],[[0,12,25],0xffffff,1.4]]){
     const light=new THREE.DirectionalLight(color,intensity);light.position.set(...position);scene.add(light);
@@ -183,56 +255,14 @@ try{
   canvas.addEventListener('contextmenu',event=>event.preventDefault());
   canvas.addEventListener('webglcontextlost',event=>{event.preventDefault();stage.classList.remove('has-webgl');announce('3D表示を中断しました。フロア案内をご利用ください。');});
   new ResizeObserver(resize).observe(stage);
-  const loader=new GLTFLoader();
+  new IntersectionObserver(([entry])=>{stageVisible=entry.isIntersecting;requestRender();}).observe(stage);
+  document.addEventListener('visibilitychange',requestRender);
   loader.load(MODEL.url,gltf=>{
     model=gltf.scene;radius=new THREE.Box3().setFromObject(model).getBoundingSphere(new THREE.Sphere()).radius;
     configureMaterials(model);
     scene.add(model);resize();appearance();stage.classList.add('has-webgl');
-    announce('外観を表示しました。断面模型を準備しています…');
-    loader.load(MODEL.sectionUrl,async cut=>{
-      sectionModel=cut.scene;configureMaterials(sectionModel);scene.add(sectionModel);
-      const highlight=new THREE.MeshBasicMaterial({color:0xc4a676,opacity:.18,transparent:true,depthWrite:false,side:THREE.DoubleSide,clippingPlanes:[lower,upper],polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
-      overlay=sectionModel.clone(true);overlay.traverse(mesh=>{if(mesh.isMesh){mesh.material=highlight;mesh.renderOrder=4;}});scene.add(overlay);overlay.visible=false;
-      // Prepare the clipping/fade shader variants and texture uploads before the
-      // first interaction, so their compilation does not consume the transition.
-      overlay.visible=true;
-      for(const root of [model,sectionModel]){
-        root.visible=true;
-        eachMaterial(root,mat=>{
-          mat.transparent=true;mat.depthWrite=false;
-          if(root===model)mat.clippingPlanes=[cutPlane];
-          for(const value of Object.values(mat))if(value?.isTexture)renderer.initTexture(value);
-          mat.needsUpdate=true;
-        });
-      }
-      const warmShaders=renderer.compileAsync(scene,camera);
-      overlay.visible=false;sectionModel.visible=false;visualMix();
-      await warmShaders;
-      ready=true;guideButton.disabled=false;appearance();announce('');selectFloor(app.floors.find(f=>f.id===app.selectedFloorId));
-      app.viewer={ready:true,getMode:()=>mode,isTransitioning:()=>Boolean(tween),getMix:()=>mix,goToGuide:()=>changeMode('guide'),model,sectionModel,camera,renderer,screen};
-    },undefined,error=>{console.error(error);announce('断面模型を読み込めません。外観と下の案内をご利用ください。');});
+    ready=true;guideButton.disabled=false;announce('');
+    app.viewer={ready:true,getMode:()=>mode,isTransitioning:()=>Boolean(tween)||guideLoading,getMix:()=>mix,goToGuide:()=>changeMode('guide'),model,get sectionModel(){return sectionModel;},camera,renderer,screen};
   },progress=>announce(progress.total?`模型を読み込んでいます ${Math.round(progress.loaded/progress.total*100)}%`:'模型を読み込んでいます…'),error=>{console.error(error);announce('模型を読み込めません。画像と下の案内をご利用ください。');});
-  function animate(now){
-    requestAnimationFrame(animate);const delta=Math.min(clock.getDelta(),.1);if(document.hidden)return;
-    if(tween){
-      const t=tween.duration?Math.min((now-tween.start)/tween.duration,1):1,ease=t*t*(3-2*t);
-      const q=new THREE.Quaternion().slerp(tween.rotation,ease);
-      const offset=tween.fromDirection.clone().applyQuaternion(q).multiplyScalar(THREE.MathUtils.lerp(tween.fromLength,tween.toLength,ease));
-      camera.position.copy(target).add(offset);camera.lookAt(target);mix=THREE.MathUtils.lerp(tween.fromMix,tween.toMix,ease);
-      projection();visualMix();
-      if(t===1){
-        const requested=tween.requestedFloor,durationMs=now-tween.start;tween=null;controls.enabled=mode==='exterior';controls.target.copy(target);
-        if(mode==='exterior'){controls.update();autoRotate=!reduced.matches;}
-        if(requested)app.selectFloor(requested);else selectFloor(app.floors.find(f=>f.id===app.selectedFloorId));
-
-        document.dispatchEvent(new CustomEvent('modechange',{detail:{mode,durationMs}}));
-      }
-    }else if(mode==='exterior'){
-      if(autoRotate&&!interacting&&model){const offset=camera.position.clone().sub(target).applyAxisAngle(up,MODEL.rotationRadiansPerSecond*delta);camera.position.copy(target).add(offset);}
-      controls.update();
-    }
-    layout();renderer.render(scene,camera);
-  }
-  requestAnimationFrame(animate);
 }catch(error){console.error('3D unavailable',error);announce('この環境では3Dを表示できません。断面画像とフロア案内をご利用ください。');guideButton.disabled=false;
   document.body.classList.add('no-webgl');guideButton.addEventListener('click',()=>{document.body.dataset.mode='guide';document.documentElement.style.setProperty('--guide-mix',1);});}

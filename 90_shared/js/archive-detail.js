@@ -23,9 +23,30 @@ if(item){
  }
  if(item.pdf){const a=document.createElement('a');a.href=item.pdf;a.download='';a.textContent='PDF DOWNLOAD';info.append(a);}
  const media=document.createElement('section');media.className='archive-work-images';media.setAttribute('aria-label','作品画像');
- const images=(item.randomImages?selectArchiveImages(item.randomImages.candidates,item.randomImages.count):null)||item.images||(item.cover?[item.cover]:item.image?[{url:item.image,alt:item.title}]:[]);
- for(const image of images){const img=document.createElement('img');img.src=image.url;img.alt=image.alt||item.title;if(image.width){img.width=image.width;img.height=image.height;}img.loading='lazy';img.decoding='async';media.append(img);}
- if(!images.length){const p=document.createElement('p');p.className='detail-empty';p.textContent='画像・資料は準備中です。';media.append(p);}
+ const gallery=item.randomImages;
+ function renderImages(){
+  const images=gallery
+   ? [...(gallery.first?[gallery.first]:[]),...selectArchiveImages(gallery.candidates,gallery.count)]
+   : item.images||(item.cover?[item.cover]:item.image?[{url:item.image,alt:item.title}]:[]);
+  media.replaceChildren();
+  for(const [index,image] of images.entries()){
+   const img=document.createElement('img');
+   img.alt=image.alt||item.title;
+   img.loading=gallery?.first&&index===0?'eager':'lazy';
+   img.decoding='async';
+   const width=image.width??gallery?.width,height=image.height??gallery?.height;
+   if(width){img.width=width;img.height=height;}
+   if(image.previewUrl){
+    img.sizes=(img.loading==='lazy'?'auto, ':'')+gallery.sizes;
+    img.srcset=`${image.previewUrl} ${gallery.previewWidth}w, ${image.url} ${width}w`;
+   }
+   img.src=image.url;
+   media.append(img);
+  }
+  if(!images.length){const p=document.createElement('p');p.className='detail-empty';p.textContent='画像・資料は準備中です。';media.append(p);}
+ }
+ renderImages();
+ if(gallery)addEventListener('pageshow',event=>{if(event.persisted)renderImages();});
  const download=item.category==='paper'&&createPaperDownload(item.freePaper);
  if(download)info.append(download);
  const memo=facts.memo??item.memo??DEFAULT_ARCHIVE_MEMO;
@@ -48,6 +69,3 @@ if(item){
  main.append(info,media);
 }
 mountArchiveHeader({container:document.getElementById('archive-header'),logoUrl:ARCHIVE_BRAND.logoUrl});
-
-// Browser back/forward cache must also count as a fresh magazine opening.
-addEventListener('pageshow',event=>{if(event.persisted&&item?.randomImages)location.reload();});
