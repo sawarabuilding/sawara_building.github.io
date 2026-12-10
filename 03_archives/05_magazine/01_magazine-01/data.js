@@ -60,38 +60,6 @@ export default {
       {
         "url": new URL("./images/magazine-1-12.webp", import.meta.url).href,
         "alt": "SAWARA BUILDING MAGAZINE #1 12"
-      },
-      {
-        "url": new URL("./images/magazine-1-13.webp", import.meta.url).href,
-        "alt": "SAWARA BUILDING MAGAZINE #1 13"
-      },
-      {
-        "url": new URL("./images/magazine-1-14.webp", import.meta.url).href,
-        "alt": "SAWARA BUILDING MAGAZINE #1 14"
-      },
-      {
-        "url": new URL("./images/magazine-1-15.webp", import.meta.url).href,
-        "alt": "SAWARA BUILDING MAGAZINE #1 15"
-      },
-      {
-        "url": new URL("./images/magazine-1-16.webp", import.meta.url).href,
-        "alt": "SAWARA BUILDING MAGAZINE #1 16"
-      },
-      {
-        "url": new URL("./images/magazine-1-17.webp", import.meta.url).href,
-        "alt": "SAWARA BUILDING MAGAZINE #1 17"
-      },
-      {
-        "url": new URL("./images/magazine-1-18.webp", import.meta.url).href,
-        "alt": "SAWARA BUILDING MAGAZINE #1 18"
-      },
-      {
-        "url": new URL("./images/magazine-1-19.webp", import.meta.url).href,
-        "alt": "SAWARA BUILDING MAGAZINE #1 19"
-      },
-      {
-        "url": new URL("./images/magazine-1-20.webp", import.meta.url).href,
-        "alt": "SAWARA BUILDING MAGAZINE #1 20"
       }
     ]
   },
