@@ -4,10 +4,10 @@ export default {
   "title": "SAWARA BUILDING MAGAZINE #1",
   "category": "magazine",
   "cover": {
-    "url": new URL("./images/magazine-1-cover.webp", import.meta.url).href,
+    "url": new URL("./images/magazine-1-12-960.webp", import.meta.url).href,
     "alt": "SAWARA BUILDING MAGAZINE #1",
-    "width": 1558,
-    "height": 2200
+    "width": 960,
+    "height": 960
   },
   "url": new URL("./", import.meta.url).href,
   "randomImages": {
